@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Recipe Scaler</title>
+  <meta name="description" content="Scale recipes by servings, factor, ingredient or tin size, convert cups and spoons to grams and ml, and run several kitchen timers. Works offline.">
+  <meta name="theme-color" content="#f8f4f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15110f" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Recipes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <script>
+    // Apply the saved theme before first paint (key prefixed: the origin is shared with other tools).
+    try { var t = localStorage.getItem('recipe-scaler-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f8f4f1; --surface: #ffffff; --surface-2: #f4eee9; --border: #e8ded6; --border-strong: #d4c6ba;
+      --text: #1e1612; --muted: #66594f; --faint: #8e8176;
+      --accent: #c2410c; --accent-strong: #9a3412; --accent-ink: #ffffff; --accent-soft: rgba(194, 65, 12, 0.09); --accent-line: rgba(194, 65, 12, 0.45);
+      --good: #15803d; --danger: #b91c1c; --danger-soft: rgba(220, 38, 38, 0.08); --warn: #a16207; --warn-soft: rgba(202, 138, 4, 0.12);
+      --shadow: 0 1px 2px rgba(40, 20, 8, 0.05), 0 1px 3px rgba(40, 20, 8, 0.06); --shadow-lg: 0 14px 40px rgba(40, 20, 8, 0.22);
+      --radius: 16px; --nav-h: 64px;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #15110f; --surface: #1d1815; --surface-2: #26201c; --border: #342c26; --border-strong: #4a3f37;
+        --text: #f3ece6; --muted: #b6aa9f; --faint: #877b70;
+        --accent: #fb923c; --accent-strong: #fdba74; --accent-ink: #2a1003; --accent-soft: rgba(251, 146, 60, 0.12); --accent-line: rgba(251, 146, 60, 0.5);
+        --good: #4ade80; --danger: #f87171; --danger-soft: rgba(248, 113, 113, 0.12); --warn: #facc15; --warn-soft: rgba(250, 204, 21, 0.11);
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.45); --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.6);
+      }
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #15110f; --surface: #1d1815; --surface-2: #26201c; --border: #342c26; --border-strong: #4a3f37;
+      --text: #f3ece6; --muted: #b6aa9f; --faint: #877b70;
+      --accent: #fb923c; --accent-strong: #fdba74; --accent-ink: #2a1003; --accent-soft: rgba(251, 146, 60, 0.12); --accent-line: rgba(251, 146, 60, 0.5);
+      --good: #4ade80; --danger: #f87171; --danger-soft: rgba(248, 113, 113, 0.12); --warn: #facc15; --warn-soft: rgba(250, 204, 21, 0.11);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.45); --shadow-lg: 0 16px 44px rgba(0, 0, 0, 0.6);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 var(--sans);
+      font-variant-numeric: tabular-nums; min-height: 100vh; min-height: 100dvh; overflow-x: hidden;
+    }
+    body:has(dialog[open]) { overflow: hidden; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--accent-strong); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    .wrap {
+      max-width: 1100px; margin: 0 auto;
+      padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(var(--nav-h) + 72px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    }
+
+    /* Header */
+    header.top { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; min-height: 44px; }
+    .brand { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
+    .brand img { width: 36px; height: 36px; border-radius: 10px; flex: none; }
+    .brand h1 { font-size: 19px; line-height: 1.2; margin: 0; letter-spacing: -0.01em; white-space: nowrap; }
+    .brand p { margin: 1px 0 0; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand > div { min-width: 0; }
+    .icon-btn {
+      display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; flex: none;
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); box-shadow: var(--shadow);
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+    .icon-btn.plain { border-color: transparent; background: transparent; box-shadow: none; }
+    .icon-btn.sm { width: 40px; height: 40px; border-radius: 10px; }
+    .hub-link { text-decoration: none; }
+    .hub-link span { display: none; }
+
+    /* Tabs: bottom bar on phones, in-flow on desktop */
+    nav.tabs {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center;
+      background: color-mix(in srgb, var(--surface) 94%, transparent); border-top: 1px solid var(--border);
+      padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .tabs-inner { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; width: 100%; max-width: 560px; }
+    .tab {
+      position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 52px;
+      border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 12.5px; font-weight: 650;
+    }
+    .tab svg.i { width: 22px; height: 22px; }
+    .tab[aria-selected="true"] { color: var(--accent-strong); background: var(--accent-soft); }
+    .tab .badge {
+      position: absolute; top: 3px; left: calc(50% + 6px); min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px;
+      background: var(--accent); color: var(--accent-ink); font-size: 11.5px; font-weight: 750; display: grid; place-items: center;
+    }
+    .tab .badge.ring { animation: pulse 1s ease-in-out infinite; }
+    @keyframes pulse { 50% { transform: scale(1.25); } }
+
+    .mini-timers {
+      position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 10px + env(safe-area-inset-bottom)); z-index: 19;
+      display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); min-height: 44px; padding: 0 16px; border-radius: 999px;
+      border: 1px solid var(--accent-line); background: var(--surface); color: var(--text); box-shadow: var(--shadow-lg); font-weight: 650; font-size: 15px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mini-timers svg.i { color: var(--accent); }
+
+    /* Buttons and fields */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 16px;
+      border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      font-weight: 650; font-size: 15px; box-shadow: var(--shadow); white-space: nowrap; text-decoration: none;
+    }
+    .btn:hover { border-color: var(--border-strong); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+    .btn.danger { color: var(--danger); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn.small { min-height: 40px; padding: 0 12px; font-size: 14px; border-radius: 10px; }
+    .btn.big { min-height: 56px; font-size: 17px; }
+    .btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+    .btn-row .btn { flex: 1 1 120px; }
+
+    .field { display: grid; gap: 6px; min-width: 0; }
+    .field > label, .lbl { font-size: 13px; font-weight: 650; color: var(--muted); }
+    .lbl small, .field > label small { font-weight: 500; color: var(--faint); }
+    .input, select.input, textarea.input {
+      width: 100%; min-width: 0; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border-strong);
+      background: var(--surface); font-size: 16px;
+    }
+    textarea.input { resize: vertical; line-height: 1.45; }
+    select.input {
+      appearance: none; -webkit-appearance: none; padding-right: 32px;
+      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+      background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
+    }
+    .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .input::placeholder { color: var(--faint); }
+    .input.num { font-size: 20px; font-weight: 650; text-align: center; }
+    .input.bad { border-color: var(--danger); }
+
+    .seg { display: flex; padding: 3px; gap: 3px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); max-width: 100%; }
+    .seg button { border: 0; background: transparent; min-height: 42px; padding: 0 8px; border-radius: 9px; font-size: 14px; font-weight: 650; color: var(--muted); flex: 1; min-width: 0; }
+    .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip {
+      min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--surface);
+      font-weight: 650; font-size: 15px; color: var(--text);
+    }
+    .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
+    .stepper { display: flex; align-items: stretch; height: 56px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); overflow: hidden; }
+    .stepper button { width: 56px; border: 0; background: var(--surface-2); color: var(--text); display: grid; place-items: center; flex: none; }
+    .stepper button:hover { color: var(--accent-strong); }
+    .stepper button svg.i { width: 22px; height: 22px; stroke-width: 2.4; }
+    .stepper input { flex: 1; min-width: 0; width: 100%; border: 0; background: transparent; text-align: center; font-size: 24px; font-weight: 700; outline: none; }
+    .stepper:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    /* Layout and cards */
+    .view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .col { display: grid; gap: 14px; align-content: start; min-width: 0; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+    .card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; min-height: 28px; }
+    .card-h h2, h2.h { font-size: 16.5px; margin: 0; letter-spacing: -0.005em; }
+    .card-h .aside { color: var(--muted); font-size: 13.5px; }
+    .hint { color: var(--muted); font-size: 14px; margin: 0; }
+    .hint.small { font-size: 12.5px; color: var(--faint); }
+    .stack { display: grid; gap: 12px; }
+    .row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+
+    details.editor > summary {
+      list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 44px; margin: -4px 0;
+      font-weight: 700; font-size: 16.5px;
+    }
+    details.editor > summary::-webkit-details-marker { display: none; }
+    details.editor > summary .sum-sub { color: var(--muted); font-weight: 500; font-size: 14px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    details.editor > summary .chev { transition: transform .15s; color: var(--muted); }
+    details.editor[open] > summary .chev { transform: rotate(180deg); }
+    details.editor[open] > summary { margin-bottom: 12px; }
+    details.more > summary { cursor: pointer; color: var(--accent-strong); font-weight: 650; font-size: 14.5px; min-height: 40px; display: flex; align-items: center; }
+
+    .factor-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); flex-wrap: wrap; }
+    .factor-line .f { font-size: 24px; font-weight: 800; color: var(--accent-strong); letter-spacing: -0.02em; }
+    .factor-line .s { color: var(--muted); font-size: 14.5px; }
+    .err { color: var(--danger); font-size: 14px; margin: 8px 0 0; }
+    .opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 12px; }
+
+    .pan-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px; background: var(--surface-2); display: grid; gap: 8px; }
+    .pan-box .lbl { display: flex; justify-content: space-between; }
+    .pan-dims { display: flex; align-items: center; gap: 6px; }
+    .pan-dims .input { min-height: 46px; text-align: center; font-weight: 650; }
+    .pan-dims span { color: var(--muted); font-size: 14px; }
+
+    /* Ingredient list */
+    .ing { list-style: none; margin: 0; padding: 0; }
+    .ing li { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--border); padding: 4px 0; }
+    .ing li:first-child { border-top: 0; }
+    .ing .body { flex: 1; min-width: 0; padding: 7px 0; }
+    .ing .amt { font-weight: 750; font-size: 17px; margin-right: 6px; }
+    .ing .nm { font-size: 16.5px; overflow-wrap: anywhere; }
+    .ing .alt { display: block; color: var(--faint); font-size: 13px; margin-top: 1px; }
+    .ing .fixed { color: var(--accent-strong); font-weight: 650; }
+    .ing li.plain .nm { color: var(--muted); font-style: italic; }
+    .ing li.head .nm { font-weight: 700; font-style: normal; color: var(--text); }
+    .empty { display: flex; gap: 12px; align-items: flex-start; color: var(--muted); font-size: 14.5px; }
+    .empty svg.i { width: 22px; height: 22px; color: var(--faint); margin-top: 1px; }
+
+    .steps { margin: 0; padding: 0 0 0 4px; list-style: none; counter-reset: st; display: grid; gap: 12px; }
+    .steps li { counter-increment: st; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 8px; font-size: 16px; }
+    .steps li::before { content: counter(st); width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center; font-weight: 750; font-size: 13.5px; color: var(--muted); }
+    .steps p { margin: 2px 0 0; overflow-wrap: anywhere; }
+    .t-btn {
+      display: inline-flex; align-items: center; gap: 5px; vertical-align: baseline; min-height: 34px; padding: 0 10px; margin: 2px 0; border-radius: 999px;
+      border: 1px solid var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); font-weight: 700; font-size: 14.5px;
+    }
+    .t-btn svg.i { width: 16px; height: 16px; }
+    .temp { font-weight: 650; }
+    .temp small { color: var(--muted); font-weight: 600; font-size: 13.5px; }
+    .notes-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; color: var(--text); }
+
+    /* Converter */
+    .qc-in { font-size: 20px; font-weight: 600; min-height: 56px; }
+    .qc-out { margin-top: 14px; padding: 14px; border-radius: 14px; background: var(--accent-soft); border: 1px solid var(--accent-line); }
+    .qc-out .big { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; color: var(--accent-strong); overflow-wrap: anywhere; }
+    .qc-out .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .eq-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 12px; }
+    .eq { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; }
+    .eq b { display: block; font-size: 17px; }
+    .eq span { color: var(--muted); font-size: 12.5px; }
+    .oven-out { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+    .oven-out .eq b { font-size: 22px; }
+    .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
+    .check input { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
+
+    /* Saved */
+    .search { position: relative; }
+    .search svg.i { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .search .input { padding-left: 42px; }
+    .rlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+    .rcard { display: flex; align-items: stretch; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
+    .rcard .open { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 12px 6px 12px 14px; border-radius: 14px; }
+    .rcard .t { display: block; font-weight: 700; font-size: 16.5px; overflow-wrap: anywhere; }
+    .rcard .d { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
+    .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+    .tag { font-size: 12px; font-weight: 650; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); }
+    .rcard .acts { display: flex; align-items: center; padding-right: 6px; }
+
+    /* Timers */
+    .tlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+    .timer { padding: 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); position: relative; overflow: hidden; }
+    .timer.running { border-color: var(--accent-line); }
+    .timer.done { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger); animation: flash 1s steps(2) infinite; }
+    @keyframes flash { 50% { background: var(--danger-soft); } }
+    .timer .top { display: flex; align-items: center; gap: 8px; }
+    .timer .label { flex: 1; min-width: 0; font-weight: 700; font-size: 16.5px; overflow-wrap: anywhere; }
+    .timer .clock { font-size: 46px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; margin: 4px 0 8px; }
+    .timer.paused .clock, .timer.ready .clock { color: var(--muted); }
+    .timer.done .clock { color: var(--danger); }
+    .bar { height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-bottom: 12px; }
+    .bar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+    .timer .ctrls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+    .timer .ctrls .btn { min-height: 54px; padding: 0 8px; }
+    .add-t { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+    .notice { padding: 10px 12px; border-radius: 12px; font-size: 14px; display: flex; gap: 10px; align-items: flex-start; background: var(--accent-soft); }
+    .notice.warn { background: var(--warn-soft); }
+    .notice svg.i { width: 18px; height: 18px; margin-top: 1px; color: var(--accent); }
+
+    footer.foot { margin-top: 22px; text-align: center; color: var(--faint); font-size: 12.5px; }
+
+    /* Dialogs */
+    dialog {
+      border: 0; padding: 0; color: var(--text); background: var(--surface); box-shadow: var(--shadow-lg);
+      width: 100%; max-width: 100%; max-height: 100%; height: 100%; margin: 0; border-radius: 0;
+    }
+    dialog::backdrop { background: rgba(12, 8, 6, 0.55); }
+    dialog[open] { display: flex; flex-direction: column; }
+    dialog > form { display: contents; }
+    .dlg-head { display: flex; align-items: center; gap: 8px; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 10px max(18px, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); flex: none; }
+    .dlg-head h2 { flex: 1; font-size: 17px; margin: 0; }
+    .dlg-body { padding: 16px max(18px, env(safe-area-inset-right)) 20px max(18px, env(safe-area-inset-left)); overflow-y: auto; flex: 1; overscroll-behavior: contain; }
+    .dlg-foot { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px max(18px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); border-top: 1px solid var(--border); flex: none; background: var(--surface); }
+    .dlg-foot .spacer { flex: 1; }
+    dialog.alarm { background: var(--accent); color: var(--accent-ink); }
+    dialog.alarm .dlg-body { display: grid; align-content: center; justify-items: center; text-align: center; gap: 14px; }
+    dialog.alarm h2 { font-size: 30px; margin: 0; letter-spacing: -0.02em; }
+    dialog.alarm .names { font-size: 22px; font-weight: 700; margin: 0; }
+    dialog.alarm .bell { width: 72px; height: 72px; animation: shake .5s ease-in-out infinite; }
+    @keyframes shake { 25% { transform: rotate(-14deg); } 75% { transform: rotate(14deg); } }
+    dialog.alarm .btn { min-height: 64px; font-size: 19px; width: min(320px, 100%); }
+    dialog.alarm .btn.stop { background: var(--accent-ink); color: var(--accent); border-color: var(--accent-ink); }
+    dialog.alarm .btn.snooze { background: transparent; color: var(--accent-ink); border-color: currentColor; box-shadow: none; }
+    .dtable { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 10px; }
+    .dtable th, .dtable td { text-align: left; padding: 7px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+    .dtable th { font-size: 12.5px; color: var(--muted); font-weight: 650; border-top: 0; }
+    .dtable td.n { white-space: nowrap; text-align: right; font-weight: 650; }
+    .dtable td small { color: var(--faint); display: block; font-size: 12px; }
+    .sources { font-size: 14px; padding-left: 18px; margin: 6px 0 0; }
+    .sources li + li { margin-top: 6px; }
+    .info h3 { font-size: 15px; margin: 18px 0 6px; }
+    .info p { margin: 6px 0; font-size: 14.5px; }
+    .radio { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+    .radio + .radio { margin-top: 8px; }
+    .radio input { width: 20px; height: 20px; accent-color: var(--accent); margin: 2px 0 0; flex: none; }
+    .radio small { display: block; color: var(--muted); font-size: 13px; }
+    .preview-list { margin: 10px 0; padding-left: 18px; font-size: 14px; color: var(--muted); max-height: 160px; overflow: auto; }
+
+    .toast {
+      position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); z-index: 50;
+      display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); width: max-content;
+      background: var(--text); color: var(--bg); padding: 8px 8px 8px 16px; border-radius: 14px; box-shadow: var(--shadow-lg); font-size: 14.5px;
+    }
+    .toast button { border: 0; background: transparent; color: inherit; font-weight: 700; min-height: 38px; padding: 0 12px; border-radius: 9px; text-decoration: underline; text-underline-offset: 3px; }
+    .toast button:focus-visible { outline-color: var(--bg); }
+
+    @media (min-width: 400px) {
+      .hub-link { display: inline-flex; width: auto; padding: 0 13px 0 11px; gap: 7px; font-weight: 600; font-size: 14px; }
+      .hub-link span { display: inline; }
+    }
+    @media (min-width: 560px) {
+      .wrap { padding-left: max(24px, env(safe-area-inset-left)); padding-right: max(24px, env(safe-area-inset-right)); }
+    }
+    @media (min-width: 700px) {
+      dialog { height: auto; max-height: calc(100% - 48px); max-width: 560px; margin: auto; border-radius: 20px; }
+      dialog.wide { max-width: 720px; }
+      dialog.alarm { max-width: 480px; }
+      .dlg-head { padding-top: 10px; }
+      .dlg-foot { padding-bottom: 12px; }
+      .tlist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (min-width: 900px) {
+      :root { --nav-h: 0px; }
+      .wrap { padding-bottom: 40px; }
+      nav.tabs { position: static; background: none; border: 0; padding: 0; margin: 0 0 16px; backdrop-filter: none; -webkit-backdrop-filter: none; justify-content: flex-start; }
+      .tabs-inner { max-width: 640px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 4px; }
+      .tab { flex-direction: row; gap: 8px; min-height: 44px; font-size: 14.5px; }
+      .tab[aria-selected="true"] { background: var(--surface); box-shadow: var(--shadow); color: var(--text); }
+      .tab[aria-selected="true"] svg.i { color: var(--accent); }
+      .tab .badge { position: static; }
+      .mini-timers { bottom: 20px; }
+      .toast { bottom: 24px; }
+      .view.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: 18px; }
+      .view.two > .col:last-child { position: sticky; top: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v5.5M12 7.6v.1"/></symbol>
+    <symbol id="i-jug" viewBox="0 0 24 24"><path d="M5 4h11l-1.2 15.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8Z"/><path d="M15.7 7h1.8a2.5 2.5 0 0 1 0 5h-2.2"/><path d="M8 9h3M8 13h3M8 17h3"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2Z"/><path d="M4 20a2 2 0 0 0 2 2h13v-4"/><path d="M9 8h6"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 10v3.5l2 2M10 2.5h4M19 6l-1.2 1.2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M12 12v6M9 15h6"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5Z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8a7 7 0 0 0 7 7Z"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17h.01"/></symbol>
+  </svg>
+
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">
+        <img src="icons/favicon.svg" alt="" width="36" height="36">
+        <div>
+          <h1>Recipe Scaler</h1>
+          <p>Scale, convert and time it</p>
+        </div>
+      </div>
+      <a class="icon-btn hub-link" href="https://afonsobranco.github.io/" title="All tools" aria-label="All tools"><svg class="i" aria-hidden="true"><use href="#i-grid"/></svg><span>All tools</span></a>
+      <button type="button" class="icon-btn" id="info-btn" aria-label="Units, densities and sources" title="Units, densities and sources"><svg class="i" aria-hidden="true"><use href="#i-info"/></svg></button>
+      <button type="button" class="icon-btn" id="theme-btn" aria-label="Switch to dark mode" title="Switch to dark mode"><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg></button>
+    </header>
+
+    <div id="storage-banner" class="notice warn" role="alert" hidden style="margin-bottom:14px"><svg class="i" aria-hidden="true"><use href="#i-alert"/></svg><span>This browser isn’t letting the app save, so recipes and timers will be lost on reload.</span></div>
+
+    <nav class="tabs" aria-label="Sections">
+      <div class="tabs-inner" role="tablist">
+        <button type="button" class="tab" role="tab" id="tab-recipe" aria-controls="view-recipe" data-tab="recipe"><svg class="i" aria-hidden="true"><use href="#i-jug"/></svg>Recipe</button>
+        <button type="button" class="tab" role="tab" id="tab-convert" aria-controls="view-convert" data-tab="convert"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg>Convert</button>
+        <button type="button" class="tab" role="tab" id="tab-saved" aria-controls="view-saved" data-tab="saved"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg>Saved<span class="badge" id="saved-badge" hidden></span></button>
+        <button type="button" class="tab" role="tab" id="tab-timers" aria-controls="view-timers" data-tab="timers"><svg class="i" aria-hidden="true"><use href="#i-timer"/></svg>Timers<span class="badge" id="timer-badge" hidden></span></button>
+      </div>
+    </nav>
+
+    <!-- Recipe -->
+    <section class="view two" id="view-recipe" role="tabpanel" aria-labelledby="tab-recipe" hidden>
+      <div class="col">
+        <div class="card">
+          <details class="editor" id="editor" open>
+            <summary><span>Recipe</span><span class="sum-sub" id="editor-sum"></span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <div class="stack">
+              <div class="field"><label for="r-name">Name</label><input class="input" id="r-name" type="text" maxlength="120" placeholder="e.g. Bolo de iogurte" autocomplete="off" enterkeyhint="next"></div>
+              <div class="field"><label for="r-ing">Ingredients <small>one per line, English or Portuguese</small></label>
+                <textarea class="input" id="r-ing" rows="8" spellcheck="false" placeholder="1 1/2 cups flour&#10;½ tsp salt&#10;200g açúcar&#10;2 colheres de sopa de azeite&#10;3 ovos&#10;Sal q.b."></textarea></div>
+              <div class="field"><label for="r-steps">Steps <small>one per line; times like “bake for 25 minutes” get a timer button</small></label>
+                <textarea class="input" id="r-steps" rows="5" placeholder="Preheat the oven to 180 °C.&#10;Mix everything and bake for 25 minutes."></textarea></div>
+              <details class="more" id="more-fields">
+                <summary>Notes and tags</summary>
+                <div class="stack" style="margin-top:8px">
+                  <div class="field"><label for="r-notes">Notes</label><textarea class="input" id="r-notes" rows="3"></textarea></div>
+                  <div class="field"><label for="r-tags">Tags <small>comma separated</small></label><input class="input" id="r-tags" type="text" placeholder="sobremesa, quick" autocomplete="off"></div>
+                </div>
+              </details>
+              <div class="btn-row">
+                <button type="button" class="btn primary" id="save-btn"><svg class="i" aria-hidden="true"><use href="#i-save"/></svg><span id="save-lbl">Save recipe</span></button>
+                <button type="button" class="btn" id="new-btn"><svg class="i" aria-hidden="true"><use href="#i-new"/></svg>New</button>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="card" aria-labelledby="scale-h">
+          <div class="card-h"><h2 id="scale-h">Scale</h2></div>
+          <div class="seg" role="group" aria-label="Scale by" id="mode-seg">
+            <button type="button" data-mode="servings">Servings</button>
+            <button type="button" data-mode="factor">Factor</button>
+            <button type="button" data-mode="ingredient">I have…</button>
+            <button type="button" data-mode="pan">Tin</button>
+          </div>
+
+          <div class="stack" data-panel="servings" style="margin-top:14px">
+            <div class="row2">
+              <div class="field"><span class="lbl" id="from-lbl">Recipe serves</span>
+                <div class="stepper"><button type="button" data-step="from" data-d="-1" aria-label="Fewer servings in the recipe"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><input id="s-from" inputmode="decimal" autocomplete="off" aria-labelledby="from-lbl"><button type="button" data-step="from" data-d="1" aria-label="More servings in the recipe"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div>
+              <div class="field"><span class="lbl" id="to-lbl">You want</span>
+                <div class="stepper"><button type="button" data-step="to" data-d="-1" aria-label="Fewer servings"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><input id="s-to" inputmode="decimal" autocomplete="off" aria-labelledby="to-lbl"><button type="button" data-step="to" data-d="1" aria-label="More servings"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div>
+            </div>
+          </div>
+
+          <div class="stack" data-panel="factor" style="margin-top:14px" hidden>
+            <div class="chips" role="group" aria-label="Factor" id="factor-chips">
+              <button type="button" class="chip" data-f="0.5">½×</button><button type="button" class="chip" data-f="1">1×</button><button type="button" class="chip" data-f="1.5">1½×</button>
+              <button type="button" class="chip" data-f="2">2×</button><button type="button" class="chip" data-f="3">3×</button>
+            </div>
+            <div class="field"><label for="f-custom">Custom factor</label><input class="input num" id="f-custom" inputmode="decimal" autocomplete="off" placeholder="e.g. 1,25 or 3/4"></div>
+          </div>
+
+          <div class="stack" data-panel="ingredient" style="margin-top:14px" hidden>
+            <div class="field"><label for="i-line">Ingredient</label><select class="input" id="i-line"></select></div>
+            <div class="row2">
+              <div class="field"><label for="i-have">I only have</label><input class="input num" id="i-have" inputmode="decimal" autocomplete="off" placeholder="300"></div>
+              <div class="field"><label for="i-unit">Unit</label><select class="input" id="i-unit"></select></div>
+            </div>
+          </div>
+
+          <div class="stack" data-panel="pan" style="margin-top:14px" hidden>
+            <div class="pan-box" data-pan="from"></div>
+            <div class="pan-box" data-pan="to"></div>
+            <p class="hint small">Scales by the tin’s area, for the same depth of batter. Baking time may change for a much deeper or shallower tin.</p>
+          </div>
+
+          <div class="factor-line" aria-live="polite"><span class="f" id="factor-out">×1</span><span class="s" id="factor-sub"></span></div>
+          <p class="err" id="scale-err" hidden></p>
+
+          <div class="opts">
+            <div class="field"><span class="lbl" id="show-lbl">Show</span>
+              <div class="seg" role="group" aria-labelledby="show-lbl" id="metric-seg"><button type="button" data-metric="1">g / ml</button><button type="button" data-metric="0">Original</button></div></div>
+            <div class="field"><label for="cup-sel">Cup standard</label>
+              <select class="input" id="cup-sel"><option value="us">US 236,6 ml</option><option value="metric">Metric 250 ml</option><option value="imperial">Imperial 284 ml</option></select></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="col">
+        <div class="card" aria-labelledby="ing-h">
+          <div class="card-h"><h2 id="ing-h">Ingredients</h2><span class="aside" id="ing-aside"></span></div>
+          <ul class="ing" id="ing-list"></ul>
+          <div class="empty" id="ing-empty"><svg class="i" aria-hidden="true"><use href="#i-jug"/></svg><span>Paste an ingredient list in the recipe box. Each line is read as amount, unit and ingredient; tap the pencil to fix one.</span></div>
+          <div class="btn-row" id="ing-actions" style="margin-top:12px">
+            <button type="button" class="btn" id="share-btn"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg>Share</button>
+            <button type="button" class="btn" id="copy-btn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
+          </div>
+          <p class="hint small" style="margin-top:10px">≈ marks a cup or spoon turned into grams with an average density. Weights are approximate.</p>
+        </div>
+        <div class="card" id="steps-card" aria-labelledby="steps-h" hidden>
+          <div class="card-h"><h2 id="steps-h">Steps</h2></div>
+          <ol class="steps" id="steps-list"></ol>
+        </div>
+        <div class="card" id="notes-card" aria-labelledby="notes-h" hidden>
+          <div class="card-h"><h2 id="notes-h">Notes</h2></div>
+          <p class="notes-text" id="notes-out"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Convert -->
+    <section class="view two" id="view-convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
+      <div class="col">
+        <div class="card" aria-labelledby="qc-h">
+          <div class="card-h"><h2 id="qc-h">Quick convert</h2></div>
+          <div class="stack">
+            <div class="field"><label for="qc-in">Amount, unit and ingredient</label><input class="input qc-in" id="qc-in" type="text" autocomplete="off" spellcheck="false" placeholder="3/4 cup butter" enterkeyhint="done"></div>
+            <div class="row2">
+              <div class="field"><label for="qc-to">To</label><select class="input" id="qc-to"></select></div>
+              <div class="field"><label for="qc-ing">Ingredient</label><select class="input" id="qc-ing"></select></div>
+            </div>
+          </div>
+          <div class="qc-out" aria-live="polite"><div class="big" id="qc-big">–</div><div class="sub" id="qc-sub">Try “3/4 cup butter”, “2 colheres de sopa de açúcar” or “8 oz”.</div></div>
+          <div class="eq-grid" id="qc-grid"></div>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" aria-labelledby="ov-h">
+          <div class="card-h"><h2 id="ov-h">Oven temperature</h2></div>
+          <div class="stack">
+            <div class="row2">
+              <div class="field"><label for="ov-in">Temperature</label><input class="input num" id="ov-in" inputmode="decimal" autocomplete="off" placeholder="350"></div>
+              <div class="field"><span class="lbl" id="ov-scale-lbl">In</span>
+                <div class="seg" role="group" aria-labelledby="ov-scale-lbl" id="ov-seg"><button type="button" data-scale="f">°F</button><button type="button" data-scale="c">°C</button><button type="button" data-scale="gas">Gas</button></div></div>
+            </div>
+            <label class="check"><input type="checkbox" id="ov-fan">This is a fan-oven temperature</label>
+          </div>
+          <div class="oven-out" id="ov-out" aria-live="polite"></div>
+          <p class="hint small" style="margin-top:10px">Fan (convection) ovens run about 20 °C hotter, so set them 20 °C lower. Rounded to 5 °C.</p>
+        </div>
+        <div class="card" aria-labelledby="sp-h">
+          <div class="card-h"><h2 id="sp-h">Spoons and cups</h2></div>
+          <table class="dtable" id="spoon-table"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Saved -->
+    <section class="view" id="view-saved" role="tabpanel" aria-labelledby="tab-saved" hidden>
+      <div class="col" style="max-width:760px;width:100%">
+        <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><label class="sr-only" for="search">Search recipes</label><input class="input" id="search" type="search" placeholder="Search name, tag or ingredient" autocomplete="off"></div>
+        <ul class="rlist" id="r-list"></ul>
+        <div class="card empty" id="r-empty"><svg class="i" aria-hidden="true"><use href="#i-book"/></svg><span id="r-empty-text">No saved recipes yet. Paste one in the Recipe tab and tap Save.</span></div>
+        <div class="card" aria-labelledby="bk-h">
+          <div class="card-h"><h2 id="bk-h">Backup</h2><span class="aside" id="bk-count"></span></div>
+          <p class="hint" style="margin-bottom:12px">Recipes stay on this device. Export them to a JSON file to keep a copy or move them to another phone.</p>
+          <div class="btn-row">
+            <button type="button" class="btn" id="export-btn"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Export JSON</button>
+            <button type="button" class="btn" id="import-btn"><svg class="i" aria-hidden="true"><use href="#i-upload"/></svg>Import JSON</button>
+            <input type="file" id="import-file" accept="application/json,.json" hidden>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Timers -->
+    <section class="view" id="view-timers" role="tabpanel" aria-labelledby="tab-timers" hidden>
+      <div class="col">
+        <div class="card" aria-labelledby="add-h">
+          <div class="card-h"><h2 id="add-h">New timer</h2></div>
+          <form class="stack" id="add-form" novalidate>
+            <div class="add-t">
+              <div class="field"><label for="t-label">Name</label><input class="input" id="t-label" type="text" maxlength="40" placeholder="Pasta" autocomplete="off" enterkeyhint="next"></div>
+              <div class="field"><label for="t-len">Minutes <small>or 1:30, 1h30</small></label><input class="input num" id="t-len" inputmode="decimal" autocomplete="off" placeholder="9" enterkeyhint="go"></div>
+            </div>
+            <button type="submit" class="btn primary big"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Start timer</button>
+            <p class="err" id="t-err" hidden></p>
+          </form>
+          <div class="lbl" style="margin:16px 0 8px">Presets</div>
+          <div class="chips" id="presets"></div>
+          <div class="notice" id="notif-box" style="margin-top:14px" hidden><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span style="flex:1">Get a notification when a timer ends while the app is in the background.</span><button type="button" class="btn small" id="notif-btn">Allow</button></div>
+        </div>
+        <ul class="tlist" id="t-list" aria-label="Timers"></ul>
+        <div class="card empty" id="t-empty"><svg class="i" aria-hidden="true"><use href="#i-timer"/></svg><span>No timers. Run several at once: add one above, pick a preset, or tap a time in a recipe step.</span></div>
+        <p class="hint small">Timers keep counting if you reload or switch apps. The screen stays on while one is running. Keep the phone unmuted to hear the alarm.</p>
+      </div>
+    </section>
+
+    <footer class="foot">Everything stays on this device. Works offline.</footer>
+  </div>
+
+  <button type="button" class="mini-timers" id="mini-timers" hidden></button>
+  <div class="sr-only" aria-live="assertive" id="announcer"></div>
+
+  <!-- Fix a line -->
+  <dialog id="fix-dlg" aria-labelledby="fix-h">
+    <form method="dialog" id="fix-form" novalidate>
+      <div class="dlg-head"><h2 id="fix-h">Fix this line</h2><button type="button" class="icon-btn plain" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="dlg-body stack">
+        <p class="hint" id="fix-raw"></p>
+        <div class="row2">
+          <div class="field"><label for="fx-qty">Amount</label><input class="input num" id="fx-qty" inputmode="decimal" autocomplete="off" placeholder="none"></div>
+          <div class="field"><label for="fx-qty2">Up to <small>range</small></label><input class="input num" id="fx-qty2" inputmode="decimal" autocomplete="off"></div>
+        </div>
+        <div class="field"><label for="fx-unit">Unit</label><select class="input" id="fx-unit"></select></div>
+        <div class="field"><label for="fx-name">Ingredient</label><input class="input" id="fx-name" type="text" autocomplete="off"></div>
+        <div class="field"><label for="fx-dens">Weigh it as <small>for cups and spoons → grams</small></label><select class="input" id="fx-dens"></select></div>
+        <p class="hint small">Leave the amount empty for lines like “salt to taste”, which are never scaled.</p>
+      </div>
+      <div class="dlg-foot"><button type="button" class="btn" id="fix-reset">Undo fix</button><span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save</button></div>
+    </form>
+  </dialog>
+
+  <!-- Import preview -->
+  <dialog id="import-dlg" aria-labelledby="import-h">
+    <div class="dlg-head"><h2 id="import-h">Import recipes</h2><button type="button" class="icon-btn plain" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-body" id="import-body"></div>
+    <div class="dlg-foot"><span class="spacer"></span><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="import-go">Import</button></div>
+  </dialog>
+
+  <!-- Info -->
+  <dialog id="info-dlg" class="wide" aria-labelledby="info-h">
+    <div class="dlg-head"><h2 id="info-h">Units, densities and sources</h2><button type="button" class="icon-btn plain" data-close aria-label="Close"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="dlg-body info" id="info-body"></div>
+  </dialog>
+
+  <!-- Alarm -->
+  <dialog id="alarm-dlg" class="alarm" aria-labelledby="alarm-h">
+    <div class="dlg-body">
+      <svg class="i bell" aria-hidden="true"><use href="#i-bell"/></svg>
+      <h2 id="alarm-h">Time’s up!</h2>
+      <p class="names" id="alarm-names"></p>
+      <button type="button" class="btn stop" id="alarm-stop">Stop alarm</button>
+      <button type="button" class="btn snooze" id="alarm-snooze">+1 min</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden><span id="toast-text"></span><button type="button" id="toast-btn" hidden>Undo</button></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
