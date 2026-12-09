@@ -513,15 +513,32 @@ $('#photo-remove').addEventListener('click', async () => {
 });
 
 /* ---------- Saved recipes ---------- */
+let expandedId = null;
+const stepsOf = (r) => r.steps.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+function panelHTML(r) {
+  const ing = r.ingredients.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const steps = stepsOf(r);
+  return `<div class="rpanel" id="rp-${esc(r.id)}" role="region" aria-labelledby="ro-${esc(r.id)}">
+    ${ing.length ? `<h3 class="rp-h">Ingredients <span class="hint small">for ${C.fmtNum(r.servings, 1)}</span></h3>
+      <ul class="rp-ing">${ing.map(l => `<li${/:\s*$/.test(l) ? ' class="head"' : ''}>${esc(l)}</li>`).join('')}</ul>` : ''}
+    ${steps.length ? `<h3 class="rp-h">Steps</h3><ol class="steps">${steps.map((x, i) => `<li><p>${stepHTML(x.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, ''), i + 1)}</p></li>`).join('')}</ol>` : ''}
+    ${r.notes.trim() ? `<h3 class="rp-h">Notes</h3><p class="notes-text">${esc(r.notes)}</p>` : ''}
+    ${!ing.length && !steps.length && !r.notes.trim() ? '<p class="hint">This recipe is empty.</p>' : ''}
+    <div class="rp-acts"><button type="button" class="btn small primary" data-go="${esc(r.id)}">${icon('jug')}Go to scale page</button></div>
+  </div>`;
+}
 function renderSaved() {
   const q = $('#search').value;
   const list = C.searchRecipes([...recipes].sort((a, b) => b.updated - a.updated), q);
+  if (expandedId && !list.some(r => r.id === expandedId)) expandedId = null;
   $('#r-list').innerHTML = list.map(r => {
-    const n = C.parseIngredients(r.ingredients).length;
-    return `<li class="rcard"><button type="button" class="open" data-open="${esc(r.id)}">${thumbHTML(r.id)}<span class="txt"><span class="t">${esc(r.name || 'Untitled')}</span>
-      <span class="d">Serves ${C.fmtNum(r.servings, 1)} · ${n} ingredient${n === 1 ? '' : 's'}${r.steps.trim() ? ` · ${r.steps.split(/\n/).filter(s => s.trim()).length} steps` : ''}</span>
-      ${r.tags.length ? `<span class="tags">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</span>` : ''}</span></button>
-      <span class="acts"><button type="button" class="icon-btn plain sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.name || 'recipe')}" title="Delete">${icon('trash')}</button></span></li>`;
+    const n = C.parseIngredients(r.ingredients).length, open = r.id === expandedId, steps = stepsOf(r).length;
+    return `<li class="rcard${open ? ' expanded' : ''}" data-id="${esc(r.id)}">
+      <div class="rrow"><button type="button" class="open" id="ro-${esc(r.id)}" data-toggle="${esc(r.id)}" aria-expanded="${open}" aria-controls="rp-${esc(r.id)}">${thumbHTML(r.id)}<span class="txt"><span class="t">${esc(r.name || 'Untitled')}</span>
+        <span class="d">Serves ${C.fmtNum(r.servings, 1)} · ${n} ingredient${n === 1 ? '' : 's'}${steps ? ` · ${steps} step${steps === 1 ? '' : 's'}` : ''}</span>
+        ${r.tags.length ? `<span class="tags">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</span>` : ''}</span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <span class="acts"><button type="button" class="icon-btn plain sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.name || 'recipe')}" title="Delete">${icon('trash')}</button></span></div>
+      ${open ? panelHTML(r) : ''}</li>`;
   }).join('');
   $('#r-empty').hidden = list.length > 0;
   $('#r-empty-text').textContent = recipes.length ? 'No recipes match your search.' : 'No saved recipes yet. Paste one in the Recipe tab and tap Save.';
@@ -530,16 +547,34 @@ function renderSaved() {
   $('#saved-badge').hidden = true;
 }
 $('#search').addEventListener('input', renderSaved);
+
+/** Load a saved recipe into the Recipe tab and jump to its Scale card. */
+function openRecipe(id) {
+  const r = recipes.find(x => x.id === id); if (!r) return;
+  const prev = clone(draft);
+  draft = { recipe: clone(r), scale: defaultScale(r.servings) };
+  saveDraft(true); fillEditor(); $('#editor').open = false; renderAll(); showTab('recipe');
+  requestAnimationFrame(() => $('#scale-h').closest('.card').scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  if (!isEmptyDraftOf(prev.recipe) && prev.recipe.id !== r.id && !recipes.find(x => x.id === prev.recipe.id)) {
+    toast(`Opened ${r.name || 'recipe'}`, 'Undo', () => { draft = prev; saveDraft(true); fillEditor(); renderAll(); });
+  }
+}
+
 $('#r-list').addEventListener('click', (e) => {
-  const o = e.target.closest('[data-open]'), d = e.target.closest('[data-del]');
-  if (o) {
-    const r = recipes.find(x => x.id === o.dataset.open); if (!r) return;
-    const prev = clone(draft);
-    draft = { recipe: clone(r), scale: defaultScale(r.servings) };
-    saveDraft(true); fillEditor(); $('#editor').open = false; renderAll(); showTab('recipe');
-    if (!isEmptyDraftOf(prev.recipe) && prev.recipe.id !== r.id && !recipes.find(x => x.id === prev.recipe.id)) {
-      toast(`Opened ${r.name || 'recipe'}`, 'Undo', () => { draft = prev; saveDraft(true); fillEditor(); renderAll(); });
-    }
+  const tg = e.target.closest('[data-toggle]'), go = e.target.closest('[data-go]'), d = e.target.closest('[data-del]'), tm = e.target.closest('[data-timer]');
+  if (tg) {
+    const id = tg.dataset.toggle;
+    expandedId = expandedId === id ? null : id;
+    renderSaved();
+    const btn = document.getElementById('ro-' + id);
+    if (btn) { btn.focus({ preventScroll: true }); if (expandedId) btn.closest('li').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  } else if (go) {
+    openRecipe(go.dataset.go);
+  } else if (tm) {
+    const r = recipes.find(x => x.id === tm.closest('li.rcard').dataset.id);
+    const name = (r && r.name.trim()) || '';
+    addTimer(`${name ? name.slice(0, 24) + ' · ' : ''}step ${tm.dataset.stepNo}`, +tm.dataset.timer);
+    toast(`Timer started: ${C.fmtDurationShort(+tm.dataset.timer)}`, 'View', () => showTab('timers'));
   } else if (d) {
     const i = recipes.findIndex(x => x.id === d.dataset.del); if (i < 0) return;
     const [gone] = recipes.splice(i, 1); saveRecipes(); renderSaved(); paintSave();
