@@ -15,6 +15,12 @@ A kitchen helper for the phone: paste a recipe, scale it, see cups and spoons in
 
 Data lives in `localStorage` under keys prefixed `recipe-scaler-` (the origin is shared with other tools on afonsobranco.github.io). Photos live in an IndexedDB database named `recipe-scaler`.
 
+## Google Drive sync
+
+Optional, off until you connect it from the sync chip in the header. It uses the shared [Tuna Sync](https://github.com/afonsobranco/afonsobranco.github.io/tree/main/sync) module from the hub, which keeps a copy in your own Google Drive (the hidden app folder) and nowhere else. Every photo is stored there as its own file, named by its SHA-256, so a photo is uploaded once and an edit uploads only the small JSON. If both devices changed, the app asks which version to keep. The app works the same without it, offline, or if the sync script can't load. The manual backup is unchanged.
+
+Synced: saved recipes, their photos, and the unit settings (g/ml or original, cup size, oven scale). Not synced: the recipe you're working on until you save it, kitchen timers, theme.
+
 ## Densities and sources
 
 All cup and spoon weights are **approximate**: how you fill a cup changes the weight of flour by up to 20%. Checked on 2026-12-04.

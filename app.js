@@ -42,7 +42,10 @@ const saveDraft = (now = false) => {
   const go = () => lsSet(K.draft, JSON.stringify(draft));
   if (now) go(); else draftTimer = setTimeout(go, 250);
 };
-const saveRecipes = () => lsSet(K.recipes, JSON.stringify(recipes));
+/* Tells Tuna Sync (Google Drive) that the synced data changed: saved recipes, their photos, unit settings.
+   Pulls from Drive write with lsSet directly and never call this, so they don't echo back. */
+function syncChanged() { try { window.TunaSync?.changed('recipe-scaler'); } catch { /* sync is optional */ } }
+const saveRecipes = () => { lsSet(K.recipes, JSON.stringify(recipes)); syncChanged(); };
 const saveTimers = () => lsSet(K.timers, JSON.stringify(timers));
 addEventListener('pagehide', () => { saveDraft(true); saveTimers(); });
 
@@ -199,9 +202,9 @@ $('#i-have').addEventListener('input', (e) => { S().have = e.target.value; saveD
 $('#i-unit').addEventListener('change', (e) => { S().haveUnit = e.target.value; saveDraft(); renderRecipe(); });
 $('#metric-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-metric]'); if (!b) return;
-  settings.metric = b.dataset.metric === '1'; saveSettings(); renderScaleControls(); renderRecipe();
+  settings.metric = b.dataset.metric === '1'; saveSettings(); syncChanged(); renderScaleControls(); renderRecipe();
 });
-$('#cup-sel').addEventListener('change', (e) => { settings.cup = e.target.value; saveSettings(); renderRecipe(); renderConvert(); });
+$('#cup-sel').addEventListener('change', (e) => { settings.cup = e.target.value; saveSettings(); syncChanged(); renderRecipe(); renderConvert(); });
 
 function panBoxHTML(which) {
   const p = S().pan[which];
@@ -501,15 +504,15 @@ $('#photo-file').addEventListener('change', async (e) => {
   const id = R().id;
   try {
     const ok = await Photos.set(id, await makeThumb(file, 'center'), 'upload');
-    if (ok) toast(savedVersion() ? 'Photo added' : 'Photo added. Save the recipe to keep it');
+    if (ok) { syncChanged(); toast(savedVersion() ? 'Photo added' : 'Photo added. Save the recipe to keep it'); }
   } catch { toast('That image couldn’t be read. Try a JPEG or PNG'); }
   paintPhotos();
 });
 $('#photo-remove').addEventListener('click', async () => {
   const id = R().id, p = Photos.get(id); if (!p) return;
   const { blob, source } = p;
-  await Photos.remove(id); paintPhotos();
-  toast('Photo removed', 'Undo', async () => { await Photos.set(id, blob, source); paintPhotos(); });
+  await Photos.remove(id); paintPhotos(); syncChanged();
+  toast('Photo removed', 'Undo', async () => { await Photos.set(id, blob, source); paintPhotos(); syncChanged(); });
 });
 
 /* ---------- Saved recipes ---------- */
@@ -624,7 +627,7 @@ $('#import-go').addEventListener('click', () => {
   const winners = C.importWinners(recipes, pendingImport, mode), photos = pendingPhotos;
   recipes = C.applyImport(recipes, pendingImport, mode);
   saveRecipes(); renderSaved(); paintSave(); $('#import-dlg').close();
-  Photos.importMap(winners, photos).then(() => { if (mode === 'replace') Photos.cleanup(); paintPhotos(); });
+  Photos.importMap(winners, photos).then(async () => { if (mode === 'replace') await Photos.cleanup(); paintPhotos(); syncChanged(); });
   toast(mode === 'replace' ? `Replaced with ${recipes.length} recipes` : `Imported. You now have ${recipes.length} recipes`, 'Undo', () => { recipes = prev; saveRecipes(); renderSaved(); paintSave(); });
   pendingImport = null;
 });
@@ -687,7 +690,7 @@ $('#ov-in').addEventListener('input', renderOven);
 $('#ov-fan').addEventListener('change', renderOven);
 $('#ov-seg').addEventListener('click', (e) => {
   const b = e.target.closest('[data-scale]'); if (!b) return;
-  settings.ovenScale = b.dataset.scale; saveSettings(); renderOven();
+  settings.ovenScale = b.dataset.scale; saveSettings(); syncChanged(); renderOven();
 });
 
 function renderSpoonTable() {
@@ -964,7 +967,54 @@ syncTimerSideEffects();
 showTab(settings.tab);
 $('#storage-banner').hidden = storageOk;
 
-Photos.init().then(async () => { await Photos.cleanup(); paintPhotos(); });
+Photos.init().then(async () => { await Photos.cleanup(); paintPhotos(); registerSync(); });
+
+/* ---------- Drive sync (Tuna Sync) ----------
+   Synced: the saved recipes (as in the backup file), each saved recipe's photo as a Blob, and the unit
+   settings (metric, cup, oven scale). Tuna Sync stores every Blob once in Drive, keyed by its SHA-256,
+   so editing a recipe uploads only the small JSON. The working draft and kitchen timers stay on each device. */
+const SYNC_SETTINGS = ['metric', 'cup', 'ovenScale'];
+function syncExport() {
+  // Photos load from IndexedDB at start-up; sync is registered after that. If the photo store is broken,
+  // refuse to export rather than push a copy without photos (which would delete them from Drive).
+  if (!Photos.ok) throw new Error('This browser isn’t letting the app keep photos, so sync is paused');
+  const photos = {};
+  for (const r of recipes) { const p = Photos.get(r.id); if (p) photos[r.id] = p.blob; }
+  return { app: C.APP_ID, version: C.DATA_VERSION, recipes, settings: Object.fromEntries(SYNC_SETTINGS.map(k => [k, settings[k]])), photos };
+}
+async function syncImport(d) {
+  if (d && d.app !== C.APP_ID) throw new Error('Not a Recipe Scaler copy'); // keep local data untouched
+  const next = C.normalizeRecipes(d && d.recipes);
+  const blobs = d && d.photos && typeof d.photos === 'object' ? d.photos : {};
+  const ids = new Set(next.map(r => r.id));
+  for (const id of [...Photos.urls.keys()]) if ((ids.has(id) && !(blobs[id] instanceof Blob)) || (!ids.has(id) && id !== R().id)) await Photos.remove(id);
+  for (const r of next) if (blobs[r.id] instanceof Blob && Photos.get(r.id)?.blob !== blobs[r.id]) await Photos.set(r.id, blobs[r.id], 'upload');
+  const s = d && d.settings && typeof d.settings === 'object' ? d.settings : {};
+  if (typeof s.metric === 'boolean') settings.metric = s.metric;
+  if (C.CUPS[s.cup]) settings.cup = s.cup;
+  if (['f', 'c', 'gas'].includes(s.ovenScale)) settings.ovenScale = s.ovenScale;
+  saveSettings();
+  recipes = next;
+  lsSet(K.recipes, JSON.stringify(recipes));
+  if ($('#import-dlg').open) $('#import-dlg').close();
+  pendingImport = null;
+  if (expandedId && !ids.has(expandedId)) expandedId = null;
+  renderAll(); renderConvert(); renderOven(); paintSave();
+}
+function registerSync() {
+  const ts = window.TunaSync;
+  if (!ts || !ts.register) return; // the shared script didn't load (offline first visit, blocked): the app works as before
+  ts.register({
+    app: 'recipe-scaler', title: 'Recipe Scaler', schemaVersion: C.DATA_VERSION,
+    exportData: syncExport,
+    importData: syncImport,
+    isEmpty: d => !d || !Array.isArray(d.recipes) || d.recipes.length === 0,
+    summarize: d => {
+      const n = Array.isArray(d.recipes) ? d.recipes.length : 0, ph = d.photos ? Object.keys(d.photos).length : 0;
+      return `${n} recipe${n === 1 ? '' : 's'}${ph ? ` · ${ph} photo${ph === 1 ? '' : 's'}` : ''}`;
+    },
+  });
+}
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
