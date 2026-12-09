@@ -333,4 +333,26 @@ t('share text', () => {
   assert.equal(C.shareText(r, C.recipeLines(r), 1.5, { metric: true }), 'Bolo (6 servings)\n\n• 300 g açúcar\n• 4 + ½ beaten ovos\n• sal q.b.');
 });
 
+t('photo covers: emoji and colours', () => {
+  const r = C.normalizeRecipe({ id: 'r1', name: 'Bolo de iogurte', ingredients: '3 ovos' });
+  assert.equal(C.foodEmoji(r), '🍰');
+  assert.equal(C.foodEmoji({ name: 'Bacalhau à Brás', ingredients: '' }), '🐟');
+  assert.equal(C.foodEmoji({ name: 'Jantar de domingo', tags: ['sopa'], ingredients: '' }), '🍲');
+  assert.equal(C.foodEmoji({ name: 'Mystery', ingredients: '400 g arroz' }), '🍚');
+  assert.equal(C.foodEmoji({ name: 'Mystery', ingredients: '' }), '🍽️');
+  assert.equal(C.placeholderColors(r).length, 2); assert.deepEqual(C.placeholderColors(r), C.placeholderColors({ ...r }));
+});
+t('photos in backups', () => {
+  const a = C.normalizeRecipe({ id: 'a', name: 'A', updated: 10 }), b = C.normalizeRecipe({ id: 'b', name: 'B', updated: 10 });
+  const img = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  const data = C.exportData([a, b], new Date(0), { a: img, ghost: img, b: 'javascript:alert(1)' });
+  assert.deepEqual(data.photos, { a: img });
+  assert.equal('photos' in C.exportData([a]), false);
+  const back = C.parseBackup(JSON.stringify(data));
+  assert.deepEqual(back.photos, { a: img });
+  const a2 = { ...a, updated: 20 };
+  assert.deepEqual(C.importWinners([a, b], [a2, b], 'merge'), ['a']);
+  assert.deepEqual(C.importWinners([a, b], [b], 'replace'), ['b']);
+});
+
 console.log(`${passed} passed${process.exitCode ? ', some FAILED' : ''}`);

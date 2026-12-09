@@ -697,19 +697,33 @@ export function searchRecipes(list, q) {
 
 /* ---------- Backup ---------- */
 
-export function exportData(recipes, now = new Date()) {
-  return { app: APP_ID, version: DATA_VERSION, exportedAt: now.toISOString(), recipes };
+export function exportData(recipes, now = new Date(), photos = {}) {
+  const out = { app: APP_ID, version: DATA_VERSION, exportedAt: now.toISOString(), recipes };
+  const ph = cleanPhotos(photos, recipes);
+  if (Object.keys(ph).length) out.photos = ph;
+  return out;
 }
 
-/** Read a backup: { recipes, errors, exportedAt }. Accepts a bare array of recipes too. */
+/** Photos travel as small JPEG/PNG/WebP data URLs keyed by recipe id. */
+export const PHOTO_MAX_CHARS = 400000;
+export function cleanPhotos(photos, recipes) {
+  const ids = new Set(recipes.map(r => r.id)), out = {};
+  if (!photos || typeof photos !== 'object') return out;
+  for (const [id, v] of Object.entries(photos)) {
+    if (ids.has(id) && typeof v === 'string' && v.length < PHOTO_MAX_CHARS && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) out[id] = v;
+  }
+  return out;
+}
+
 export function parseBackup(text) {
   let data;
-  try { data = JSON.parse(text); } catch { return { recipes: [], errors: ['This file is not valid JSON.'] }; }
+  try { data = JSON.parse(text); } catch { return { recipes: [], photos: {}, errors: ['This file is not valid JSON.'] }; }
   const list = Array.isArray(data) ? data : data && data.recipes;
-  if (!Array.isArray(list)) return { recipes: [], errors: ['No recipes found in this file.'] };
-  if (!Array.isArray(data) && data.app && data.app !== APP_ID) return { recipes: [], errors: [`This backup is from another app (${String(data.app).slice(0, 40)}).`] };
+  if (!Array.isArray(list)) return { recipes: [], photos: {}, errors: ['No recipes found in this file.'] };
+  if (!Array.isArray(data) && data.app && data.app !== APP_ID) return { recipes: [], photos: {}, errors: [`This backup is from another app (${String(data.app).slice(0, 40)}).`] };
   const recipes = normalizeRecipes(list).filter(r => r.name || r.ingredients);
-  return { recipes, errors: recipes.length ? [] : ['No recipes found in this file.'], exportedAt: data.exportedAt || null };
+  const photos = Array.isArray(data) ? {} : cleanPhotos(data.photos, recipes);
+  return { recipes, photos, errors: recipes.length ? [] : ['No recipes found in this file.'], exportedAt: data.exportedAt || null };
 }
 
 /** Preview of an import: counts for merge. */
@@ -734,6 +748,46 @@ export function applyImport(current, incoming, mode = 'merge') {
     if (!c || r.updated > c.updated) byId.set(r.id, r);
   }
   return [...byId.values()];
+}
+
+/** Ids of imported recipes that end up in the result (new, newer, or everything on replace): their photos come along. */
+export function importWinners(current, incoming, mode = 'merge') {
+  if (mode === 'replace') return incoming.map(r => r.id);
+  const byId = new Map(current.map(r => [r.id, r]));
+  return incoming.filter(r => { const c = byId.get(r.id); return !c || r.updated > c.updated; }).map(r => r.id);
+}
+
+/* ---------- Photos ---------- */
+
+const EMOJI_RULES = [
+  ['🍕', /\bpizza/], ['🍝', /\b(?:pasta|spaghetti|esparguete|massa|lasanha|lasagna|macarr|penne|tagliatelle|carbonara|bolonhesa|bolognese)/],
+  ['🍰', /\b(?:cake|bolo|cheesecake|torta|tarte|sponge|pao de lo|muffin|cupcake|brownie)/], ['🍪', /\b(?:cookie|biscoito|bolacha|biscuit)/],
+  ['🥧', /\b(?:pie|quiche|empada|tart)\b/], ['🍮', /\b(?:pudim|pudding|flan|leite creme|creme brulee|mousse|arroz doce)/],
+  ['🥞', /\b(?:pancake|panqueca|crepe|waffle|french toast|rabanada)/], ['🍞', /\b(?:bread|pao|broa|loaf|focaccia|brioche|baguette)/],
+  ['🍲', /\b(?:soup|sopa|caldo verde|stew|guisado|ensopado|chili|curry|caril|feijoada|cozido)/], ['🥗', /\b(?:salad|salada)/],
+  ['🍚', /\b(?:rice|arroz|risotto|risoto|paella)/], ['🍔', /\b(?:burger|hamburguer|hambúrguer)/],
+  ['🐟', /\b(?:fish|peixe|bacalhau|cod|salmon|salmao|tuna|atum|sardinha|sardine|polvo|octopus)/], ['🦐', /\b(?:shrimp|prawn|camarao|camaroes|marisco|seafood)/],
+  ['🍗', /\b(?:chicken|frango|galinha|turkey|peru)/], ['🥩', /\b(?:beef|steak|vaca|bife|pork|porco|lamb|borrego|carne|meat)/],
+  ['🥚', /\b(?:omelet|omelete|frittata|ovos mexidos|scrambled)/], ['🍫', /\b(?:chocolate|cacau|cocoa)/],
+  ['🍎', /\b(?:apple|maca|fruit|fruta|banana|strawberr|morango|berries|frutos vermelhos)/], ['🥦', /\b(?:vegetable|legumes|broccoli|brocolos|vegan|tofu)/],
+];
+
+/** Emoji for a recipe's drawn cover, from the name first, then tags and ingredients. */
+export function foodEmoji(recipe) {
+  const norm = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  for (const text of [recipe.name, (recipe.tags || []).join(' '), recipe.ingredients]) {
+    const t = norm(text);
+    for (const [e, re] of EMOJI_RULES) if (re.test(t)) return e;
+  }
+  return '🍽️';
+}
+
+/** Two colours for the cover background, stable per recipe. */
+export function placeholderColors(recipe) {
+  const pairs = [['#fed7aa', '#c2410c'], ['#fde68a', '#d97706'], ['#fecaca', '#b91c1c'], ['#d9f99d', '#4d7c0f'], ['#fbcfe8', '#be185d'], ['#e7e5e4', '#78716c'], ['#bae6fd', '#0369a1']];
+  let h = 2166136261;
+  for (const ch of String(recipe.id || recipe.name || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  return pairs[(h >>> 0) % pairs.length];
 }
 
 /* ---------- Share text ---------- */

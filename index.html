@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Recipe Scaler</title>
-  <meta name="description" content="Scale recipes by servings, factor, ingredient or tin size, convert cups and spoons to grams and ml, and run several kitchen timers. Works offline.">
+  <meta name="description" content="Scale recipes by servings, factor, ingredient or tin size, convert cups and spoons to grams and ml, add photos, and run several kitchen timers. Works offline.">
   <meta name="theme-color" content="#f8f4f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#15110f" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="manifest.webmanifest">
@@ -242,13 +242,35 @@
     .check { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
     .check input { width: 22px; height: 22px; accent-color: var(--accent); margin: 0; }
 
+    /* Photos */
+    .thumb {
+      position: relative; display: grid; place-items: center; flex: none; width: 64px; height: 64px; border-radius: 12px; overflow: hidden;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--faint);
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb svg.i { width: 26px; height: 26px; }
+    .thumb.lg { width: 112px; height: 112px; border-radius: 16px; }
+    .thumb.lg svg.i { width: 36px; height: 36px; }
+    .thumb.xs { width: 34px; height: 34px; border-radius: 9px; }
+    .thumb.xs svg.i { width: 18px; height: 18px; }
+    .thumb.cover { background: linear-gradient(135deg, var(--c1), var(--c2)); border-color: transparent; }
+    .thumb.cover::before { content: ""; position: absolute; inset: 16%; border-radius: 50%; background: rgba(255, 255, 255, 0.28); }
+    .thumb.cover .emoji { position: relative; font-size: 30px; line-height: 1; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+    .thumb.lg.cover .emoji { font-size: 52px; }
+    .thumb.xs.cover .emoji { font-size: 17px; }
+    .photo-row { display: flex; gap: 14px; align-items: center; }
+    .photo-acts { display: grid; gap: 8px; flex: 1; min-width: 0; }
+    .photo-acts .btn { width: 100%; justify-content: flex-start; }
+    .check.small { font-size: 14px; min-height: 40px; }
+
     /* Saved */
     .search { position: relative; }
     .search svg.i { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
     .search .input { padding-left: 42px; }
     .rlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
     .rcard { display: flex; align-items: stretch; gap: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
-    .rcard .open { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 12px 6px 12px 14px; border-radius: 14px; }
+    .rcard .open { flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 10px 6px 10px 10px; border-radius: 14px; display: flex; gap: 12px; align-items: center; }
+    .rcard .open .txt { min-width: 0; flex: 1; }
     .rcard .t { display: block; font-weight: 700; font-size: 16.5px; overflow-wrap: anywhere; }
     .rcard .d { display: block; color: var(--muted); font-size: 13.5px; margin-top: 2px; }
     .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
@@ -382,6 +404,8 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol>
     <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-2 2-5 5-5 8a7 7 0 0 0 7 7Z"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3Z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8Z"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17h.01"/></symbol>
   </svg>
 
@@ -415,9 +439,20 @@
       <div class="col">
         <div class="card">
           <details class="editor" id="editor" open>
-            <summary><span>Recipe</span><span class="sum-sub" id="editor-sum"></span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+            <summary><span class="thumb xs" id="sum-thumb" aria-hidden="true"></span><span>Recipe</span><span class="sum-sub" id="editor-sum"></span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
             <div class="stack">
               <div class="field"><label for="r-name">Name</label><input class="input" id="r-name" type="text" maxlength="120" placeholder="e.g. Bolo de iogurte" autocomplete="off" enterkeyhint="next"></div>
+              <div class="field"><span class="lbl">Photo</span>
+                <div class="photo-row">
+                  <span class="thumb lg" id="ed-thumb"></span>
+                  <div class="photo-acts">
+                    <button type="button" class="btn small" id="photo-upload"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span id="photo-upload-lbl">Upload photo</span></button>
+                    <button type="button" class="btn small danger" id="photo-remove" hidden><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg>Remove photo</button>
+                    <input type="file" id="photo-file" accept="image/*" hidden>
+                  </div>
+                </div>
+                <p class="hint small">No photo? The app draws a cover from the recipe’s name and ingredients.</p>
+              </div>
               <div class="field"><label for="r-ing">Ingredients <small>one per line, English or Portuguese</small></label>
                 <textarea class="input" id="r-ing" rows="8" spellcheck="false" placeholder="1 1/2 cups flour&#10;½ tsp salt&#10;200g açúcar&#10;2 colheres de sopa de azeite&#10;3 ovos&#10;Sal q.b."></textarea></div>
               <div class="field"><label for="r-steps">Steps <small>one per line; times like “bake for 25 minutes” get a timer button</small></label>

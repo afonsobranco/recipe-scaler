@@ -9,10 +9,11 @@ A kitchen helper for the phone: paste a recipe, scale it, see cups and spoons in
 - **Convert:** grams and ml by default, or the original units. Cup standard: US 236,6 ml, metric 250 ml or imperial 284 ml (fl oz and pints follow it). tbsp 15 ml, tsp 5 ml. Cups and spoons become grams with a density table of about 80 ingredients, with Portuguese names as aliases; liquids stay in ml. Rounded for the kitchen (118,3 g → 120 g), eggs to whole or "+ ½ beaten". Oven temperatures in steps get °C/°F next to them.
 - **Quick converter** for one amount ("3/4 cup butter" → g) and an **oven converter** (°F, °C, gas mark, fan-oven adjustment).
 - **Saved recipes** with servings, steps, notes and tags; search; JSON export/import (merge or replace, with a preview). Share a scaled ingredient list with the Web Share API or copy it.
+- **Photos:** upload a photo for a recipe (on a phone, the camera works too); it's cropped to a square thumbnail and shown on the saved list. A recipe without a photo gets a cover drawn from it: a food emoji picked from the name, tags or ingredients (🍰 bolo, 🐟 bacalhau, 🍲 sopa…) on its own colour. Photos are kept in IndexedDB on the device and included in JSON backups.
 - **Kitchen timers:** several named timers at once, presets, pause, +1 min, reset. Times are stored as end timestamps, so they stay right after a reload or in the background. A loud repeating alarm with vibration until you stop it, Screen Wake Lock while one runs, a notification when one ends (if allowed), and a timer button on any step that mentions a time ("bake for 25 minutes", "cozer 40 minutos").
 - Installable PWA that works fully offline; light and dark mode (follows the system, with a toggle); phone-first. No network calls.
 
-Data lives in `localStorage` under keys prefixed `recipe-scaler-` (the origin is shared with other tools on afonsobranco.github.io).
+Data lives in `localStorage` under keys prefixed `recipe-scaler-` (the origin is shared with other tools on afonsobranco.github.io). Photos live in an IndexedDB database named `recipe-scaler`.
 
 ## Densities and sources
 
@@ -30,8 +31,8 @@ The full table, with grams per US cup and per tablespoon, is in the app's info s
 | File | What it does |
 |------|--------------|
 | `index.html` | Markup and styles |
-| `core.js` | Parser, units, densities, scaling, rounding, oven, step durations, timers, backup (no DOM) |
-| `app.js` | UI, storage, timers, alarm, wake lock, notifications |
+| `core.js` | Parser, units, densities, scaling, rounding, oven, step durations, timers, backup, photo covers (no DOM) |
+| `app.js` | UI, storage, photos, timers, alarm, wake lock, notifications |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA |
 | `test/core.test.mjs` | Tests for `core.js`: run `node test/core.test.mjs` |
 

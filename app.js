@@ -396,15 +396,131 @@ $('#share-btn').addEventListener('click', async () => {
   toast(await copyText(text) ? 'Sharing isn’t available here, so the list was copied' : 'Couldn’t share');
 });
 
+/* ---------- Photos (IndexedDB, thumbnails only) ---------- */
+const THUMB = 320;
+const Photos = {
+  dbp: null, urls: new Map(), ok: true,
+  db() {
+    this.dbp ||= new Promise((res, rej) => {
+      const r = indexedDB.open('recipe-scaler', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.dbp;
+  },
+  async run(mode, fn) {
+    const db = await this.db();
+    return new Promise((res, rej) => {
+      const tx = db.transaction('photos', mode), req = fn(tx.objectStore('photos'));
+      tx.oncomplete = () => res(req && req.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    });
+  },
+  async init() {
+    try {
+      const all = await this.run('readonly', st => st.getAll());
+      for (const p of all) this.cache(p);
+    } catch { this.ok = false; }
+  },
+  cache(p) {
+    const old = this.urls.get(p.id); if (old) URL.revokeObjectURL(old.url);
+    this.urls.set(p.id, { url: URL.createObjectURL(p.blob), source: p.source, blob: p.blob });
+  },
+  get: (id) => Photos.urls.get(id) || null,
+  async set(id, blob, source) {
+    const rec = { id, blob, source, at: Date.now() };
+    try { await this.run('readwrite', st => st.put(rec)); } catch { this.ok = false; toast('This browser isn’t letting the app keep photos'); return false; }
+    this.cache(rec); return true;
+  },
+  async remove(id) {
+    const old = this.urls.get(id); if (old) URL.revokeObjectURL(old.url);
+    this.urls.delete(id);
+    try { await this.run('readwrite', st => st.delete(id)); } catch { /* gone anyway */ }
+  },
+  /** Drop photos of recipes that no longer exist (kept until now so Undo after a delete still has them). */
+  async cleanup() {
+    const keep = new Set([...recipes.map(r => r.id), R().id]);
+    for (const id of [...this.urls.keys()]) if (!keep.has(id)) await this.remove(id);
+  },
+  async exportMap(list) {
+    const out = {};
+    for (const r of list) {
+      const p = this.get(r.id);
+      if (p) out[r.id] = await blobToDataURL(p.blob);
+    }
+    return out;
+  },
+  async importMap(ids, photos) {
+    for (const id of ids) {
+      if (!photos[id]) continue;
+      try { await this.set(id, await (await fetch(photos[id])).blob(), 'upload'); } catch { /* skip a bad one */ }
+    }
+  },
+};
+const blobToDataURL = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+
+/** Square JPEG thumbnail, cropped to the centre. */
+async function makeThumb(blob, crop = 'center') {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h);
+    const sx = (w - side) / 2, sy = crop === 'top' ? 0 : (h - side) / 2;
+    const c = Object.assign(document.createElement('canvas'), { width: THUMB, height: THUMB });
+    const g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, sx, sy, side, side, 0, 0, THUMB, THUMB);
+    return await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.82));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const recipeById = (id) => (R().id === id ? R() : recipes.find(x => x.id === id));
+
+/** A photo if there is one, otherwise a cover drawn from the recipe: a food emoji on a warm gradient. */
+function thumbHTML(id, size = '', r = recipeById(id)) {
+  const p = Photos.get(id);
+  if (p) return `<span class="thumb ${size}" aria-hidden="true"><img src="${p.url}" alt="" loading="lazy"></span>`;
+  const [c1, c2] = C.placeholderColors(r || { id });
+  return `<span class="thumb cover ${size}" aria-hidden="true" style="--c1:${c1};--c2:${c2}"><span class="emoji">${r ? C.foodEmoji(r) : '🍽️'}</span></span>`;
+}
+
+function paintEditorPhoto() {
+  const id = R().id, p = Photos.get(id);
+  $('#ed-thumb').outerHTML = thumbHTML(id, 'lg').replace('class="thumb', 'id="ed-thumb" class="thumb');
+  $('#photo-remove').hidden = !p;
+  $('#photo-upload-lbl').textContent = p ? 'Change photo' : 'Upload photo';
+  $('#sum-thumb').outerHTML = thumbHTML(id, 'xs').replace('class="thumb', 'id="sum-thumb" class="thumb');
+}
+function paintPhotos() { paintEditorPhoto(); renderSaved(); }
+
+$('#photo-upload').addEventListener('click', () => $('#photo-file').click());
+$('#photo-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  const id = R().id;
+  try {
+    const ok = await Photos.set(id, await makeThumb(file, 'center'), 'upload');
+    if (ok) toast(savedVersion() ? 'Photo added' : 'Photo added. Save the recipe to keep it');
+  } catch { toast('That image couldn’t be read. Try a JPEG or PNG'); }
+  paintPhotos();
+});
+$('#photo-remove').addEventListener('click', async () => {
+  const id = R().id, p = Photos.get(id); if (!p) return;
+  const { blob, source } = p;
+  await Photos.remove(id); paintPhotos();
+  toast('Photo removed', 'Undo', async () => { await Photos.set(id, blob, source); paintPhotos(); });
+});
+
 /* ---------- Saved recipes ---------- */
 function renderSaved() {
   const q = $('#search').value;
   const list = C.searchRecipes([...recipes].sort((a, b) => b.updated - a.updated), q);
   $('#r-list').innerHTML = list.map(r => {
     const n = C.parseIngredients(r.ingredients).length;
-    return `<li class="rcard"><button type="button" class="open" data-open="${esc(r.id)}"><span class="t">${esc(r.name || 'Untitled')}</span>
+    return `<li class="rcard"><button type="button" class="open" data-open="${esc(r.id)}">${thumbHTML(r.id)}<span class="txt"><span class="t">${esc(r.name || 'Untitled')}</span>
       <span class="d">Serves ${C.fmtNum(r.servings, 1)} · ${n} ingredient${n === 1 ? '' : 's'}${r.steps.trim() ? ` · ${r.steps.split(/\n/).filter(s => s.trim()).length} steps` : ''}</span>
-      ${r.tags.length ? `<span class="tags">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</span>` : ''}</button>
+      ${r.tags.length ? `<span class="tags">${r.tags.map(t => `<span class="tag">${esc(t)}</span>`).join('')}</span>` : ''}</span></button>
       <span class="acts"><button type="button" class="icon-btn plain sm" data-del="${esc(r.id)}" aria-label="Delete ${esc(r.name || 'recipe')}" title="Delete">${icon('trash')}</button></span></li>`;
   }).join('');
   $('#r-empty').hidden = list.length > 0;
@@ -432,14 +548,15 @@ $('#r-list').addEventListener('click', (e) => {
 });
 const isEmptyDraftOf = (r) => !r.name.trim() && !r.ingredients.trim() && !r.steps.trim();
 
-$('#export-btn').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify(C.exportData(recipes), null, 2)], { type: 'application/json' });
+$('#export-btn').addEventListener('click', async () => {
+  const photos = await Photos.exportMap(recipes);
+  const blob = new Blob([JSON.stringify(C.exportData(recipes, new Date(), photos), null, 2)], { type: 'application/json' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `recipe-scaler-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   toast(`${recipes.length} recipe${recipes.length === 1 ? '' : 's'} exported`);
 });
-let pendingImport = null;
+let pendingImport = null, pendingPhotos = {};
 $('#import-btn').addEventListener('click', () => $('#import-file').click());
 $('#import-file').addEventListener('change', async (e) => {
   const file = e.target.files[0]; e.target.value = '';
@@ -451,6 +568,7 @@ $('#import-file').addEventListener('change', async (e) => {
 function showImport(parsed, fileName) {
   const body = $('#import-body');
   pendingImport = parsed.recipes.length ? parsed.recipes : null;
+  pendingPhotos = parsed.photos || {};
   $('#import-go').hidden = !pendingImport;
   if (!pendingImport) {
     body.innerHTML = `<p>${esc(fileName)} can’t be imported.</p><p class="err">${esc(parsed.errors.join(' '))}</p>`;
@@ -459,7 +577,8 @@ function showImport(parsed, fileName) {
     body.innerHTML = `<p><strong>${esc(fileName)}</strong> has ${plan.total} recipe${plan.total === 1 ? '' : 's'}${parsed.exportedAt ? `, exported ${esc(new Date(parsed.exportedAt).toLocaleDateString('pt-PT'))}` : ''}:</p>
       <ul class="preview-list">${pendingImport.slice(0, 50).map(r => `<li>${esc(r.name || 'Untitled')}</li>`).join('')}${pendingImport.length > 50 ? `<li>…and ${pendingImport.length - 50} more</li>` : ''}</ul>
       <label class="radio"><input type="radio" name="im-mode" value="merge" checked><span><strong>Merge</strong><small>${plan.added} new, ${plan.updated} updated (newer copy wins), ${plan.same} already here. Nothing is deleted.</small></span></label>
-      <label class="radio"><input type="radio" name="im-mode" value="replace"><span><strong>Replace everything</strong><small>Delete the ${recipes.length} recipe${recipes.length === 1 ? '' : 's'} on this device first, then import.</small></span></label>`;
+      <label class="radio"><input type="radio" name="im-mode" value="replace"><span><strong>Replace everything</strong><small>Delete the ${recipes.length} recipe${recipes.length === 1 ? '' : 's'} on this device first, then import.</small></span></label>
+      ${Object.keys(pendingPhotos).length ? `<p class="hint small" style="margin-top:10px">Includes ${Object.keys(pendingPhotos).length} photo${Object.keys(pendingPhotos).length === 1 ? '' : 's'}.</p>` : ''}`;
   }
   $('#import-dlg').showModal();
 }
@@ -467,8 +586,10 @@ $('#import-go').addEventListener('click', () => {
   if (!pendingImport) return;
   const mode = $('input[name="im-mode"]:checked')?.value || 'merge';
   const prev = recipes;
+  const winners = C.importWinners(recipes, pendingImport, mode), photos = pendingPhotos;
   recipes = C.applyImport(recipes, pendingImport, mode);
   saveRecipes(); renderSaved(); paintSave(); $('#import-dlg').close();
+  Photos.importMap(winners, photos).then(() => { if (mode === 'replace') Photos.cleanup(); paintPhotos(); });
   toast(mode === 'replace' ? `Replaced with ${recipes.length} recipes` : `Imported. You now have ${recipes.length} recipes`, 'Undo', () => { recipes = prev; saveRecipes(); renderSaved(); paintSave(); });
   pendingImport = null;
 });
@@ -572,7 +693,9 @@ $('#info-body').innerHTML = `
     <li><strong>USDA</strong>: U.S. Department of Agriculture, <a href="${C.SOURCE_INFO.USDA.url}" target="_blank" rel="noopener">FoodData Central</a> (SR Legacy household portions, e.g. 1 cup whole milk = 244 g; checked ${C.SOURCES_CHECKED}). Used for milk, cream, oils, yogurt, lentils, couscous, chickpeas, cinnamon, soy sauce, vanilla and ketchup, where the King Arthur chart rounds liquids to 8 oz a cup.</li>
     <li><strong>≈ water</strong>: stock, wine, juice, vinegar and similar thin liquids are taken as 1 g per ml.</li>
     <li>Oven: °C = (°F − 32) × 5⁄9, rounded to 5 °C; fan ovens 20 °C lower; gas marks from the standard UK dial (mark 4 = 180 °C).</li>
-  </ul>`;
+  </ul>
+  <h3>Photos</h3>
+  <p>Photos are kept on this device as small square thumbnails and go into JSON backups. A recipe without a photo gets a cover drawn from its name and ingredients. The app never goes online.</p>`;
 renderInfo();
 $('#info-filter').addEventListener('input', (e) => renderInfo(e.target.value));
 $('#info-btn').addEventListener('click', () => { $('#info-dlg').showModal(); $('#info-dlg .dlg-body').scrollTop = 0; });
@@ -792,7 +915,7 @@ addEventListener('storage', (e) => {
 });
 
 /* ---------- Boot ---------- */
-function renderAll() { renderScaleControls(); renderRecipe(); renderSaved(); }
+function renderAll() { renderScaleControls(); renderRecipe(); renderSaved(); paintEditorPhoto(); }
 fillEditor();
 if (R().ingredients.trim() && R().name.trim()) $('#editor').open = !savedVersion();
 if (draft.scale.from === undefined || draft.scale.from === '') draft.scale.from = String(R().servings);
@@ -805,6 +928,8 @@ renderTimers();
 syncTimerSideEffects();
 showTab(settings.tab);
 $('#storage-banner').hidden = storageOk;
+
+Photos.init().then(async () => { await Photos.cleanup(); paintPhotos(); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
