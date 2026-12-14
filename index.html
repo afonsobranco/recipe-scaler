@@ -149,7 +149,7 @@
       background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
     }
     .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-    .input::placeholder { color: var(--faint); }
+    .input::placeholder { color: var(--faint); opacity: 0.6; font-style: italic; }
     .input.num { font-size: 20px; font-weight: 650; text-align: center; }
     .input.bad { border-color: var(--danger); }
 
@@ -359,6 +359,7 @@
       display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); width: max-content;
       background: var(--text); color: var(--bg); padding: 8px 8px 8px 16px; border-radius: 14px; box-shadow: var(--shadow-lg); font-size: 14.5px;
     }
+    #toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .toast button { border: 0; background: transparent; color: inherit; font-weight: 700; min-height: 38px; padding: 0 12px; border-radius: 9px; text-decoration: underline; text-underline-offset: 3px; }
     .toast button:focus-visible { outline-color: var(--bg); }
 
@@ -391,6 +392,30 @@
       .view.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); align-items: start; gap: 18px; }
       .view.two > .col:last-child { position: sticky; top: 16px; }
     }
+    /* Sticky scale summary: on phones the result sits below the editor, so keep the factor in view and offer a jump to it. */
+    .scale-bar {
+      position: sticky; top: max(6px, env(safe-area-inset-top)); z-index: 15; display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 4px 6px 4px 14px;
+      border-radius: 14px; border: 1px solid var(--accent-line); background: color-mix(in srgb, var(--surface) 94%, transparent); box-shadow: var(--shadow-lg);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    }
+    .scale-bar .f { font-weight: 800; font-size: 19px; color: var(--accent-strong); letter-spacing: -0.02em; }
+    .scale-bar .s { flex: 1; min-width: 0; color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #ing-card { scroll-margin-top: 70px; }
+    .empty .btn { margin-top: 8px; }
+    .err.field-err { min-height: 20px; margin: 0; }
+    .add-t { align-items: end; }
+    @media (max-width: 399px) { .brand p { display: none; } .brand h1 { font-size: 18px; } #info-btn { display: none; } .seg button { padding: 0 2px; font-size: 13px; } }
+    .foot-info { display: none; }
+    .seg button { min-width: 44px; }
+    @media (max-width: 399px) { .ov-row { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 399px) { .foot-info { display: inline-flex; margin-top: 10px; } }
+    @media (pointer: coarse) {
+      .btn.small, .icon-btn.sm, .t-btn, .seg button, .foot-info { min-height: 44px; }
+      .icon-btn.sm { width: 44px; }
+      .toast button { min-height: 44px; }
+      details.more > summary { min-height: 44px; }
+    }
+    @media (min-width: 900px) { .scale-bar { display: none; } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
   </style>
 </head>
@@ -455,6 +480,7 @@
 
     <!-- Recipe -->
     <section class="view two" id="view-recipe" role="tabpanel" aria-labelledby="tab-recipe" hidden>
+      <div class="scale-bar" id="scale-bar" hidden><span class="f" id="bar-f">×1</span><span class="s" id="bar-s"></span><button type="button" class="btn small" id="bar-go">Ingredients ↓</button></div>
       <div class="col">
         <div class="card">
           <details class="editor" id="editor" open>
@@ -544,10 +570,10 @@
       </div>
 
       <div class="col">
-        <div class="card" aria-labelledby="ing-h">
+        <div class="card" id="ing-card" aria-labelledby="ing-h">
           <div class="card-h"><h2 id="ing-h">Ingredients</h2><span class="aside" id="ing-aside"></span></div>
           <ul class="ing" id="ing-list"></ul>
-          <div class="empty" id="ing-empty"><svg class="i" aria-hidden="true"><use href="#i-jug"/></svg><span>Paste an ingredient list in the recipe box. Each line is read as amount, unit and ingredient; tap the pencil to fix one.</span></div>
+          <div class="empty" id="ing-empty"><svg class="i" aria-hidden="true"><use href="#i-jug"/></svg><div><span>Paste an ingredient list in the recipe box. Each line is read as amount, unit and ingredient; tap the pencil to fix one.</span><br><button type="button" class="btn small" id="example-btn">Try an example</button></div></div>
           <div class="btn-row" id="ing-actions" style="margin-top:12px">
             <button type="button" class="btn" id="share-btn"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg>Share</button>
             <button type="button" class="btn" id="copy-btn"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg>Copy</button>
@@ -585,7 +611,7 @@
         <div class="card" aria-labelledby="ov-h">
           <div class="card-h"><h2 id="ov-h">Oven temperature</h2></div>
           <div class="stack">
-            <div class="row2">
+            <div class="row2 ov-row">
               <div class="field"><label for="ov-in">Temperature</label><input class="input num" id="ov-in" inputmode="decimal" autocomplete="off" placeholder="350"></div>
               <div class="field"><span class="lbl" id="ov-scale-lbl">In</span>
                 <div class="seg" role="group" aria-labelledby="ov-scale-lbl" id="ov-seg"><button type="button" data-scale="f">°F</button><button type="button" data-scale="c">°C</button><button type="button" data-scale="gas">Gas</button></div></div>
@@ -628,10 +654,10 @@
           <form class="stack" id="add-form" novalidate>
             <div class="add-t">
               <div class="field"><label for="t-label">Name</label><input class="input" id="t-label" type="text" maxlength="40" placeholder="Pasta" autocomplete="off" enterkeyhint="next"></div>
-              <div class="field"><label for="t-len">Minutes <small>or 1:30, 1h30</small></label><input class="input num" id="t-len" inputmode="decimal" autocomplete="off" placeholder="9" enterkeyhint="go"></div>
+              <div class="field"><label for="t-len">Minutes <small>(1:30, 1h30)</small></label><input class="input num" id="t-len" inputmode="decimal" autocomplete="off" placeholder="9" enterkeyhint="go" aria-describedby="t-err"></div>
             </div>
+            <p class="err field-err" id="t-err" role="alert"></p>
             <button type="submit" class="btn primary big"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Start timer</button>
-            <p class="err" id="t-err" hidden></p>
           </form>
           <div class="lbl" style="margin:16px 0 8px">Presets</div>
           <div class="chips" id="presets"></div>
@@ -643,7 +669,7 @@
       </div>
     </section>
 
-    <footer class="foot">Everything stays on this device. Works offline.</footer>
+    <footer class="foot">Everything stays on this device. Works offline.<br><button type="button" class="btn small foot-info" id="info-btn-2">Units, densities and sources</button></footer>
   </div>
 
   <button type="button" class="mini-timers" id="mini-timers" hidden></button>

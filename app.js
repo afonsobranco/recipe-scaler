@@ -61,7 +61,7 @@ function toast(text, actionLabel, action) {
   b.hidden = !action; b.textContent = actionLabel || '';
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; toastAction = null; }, action ? 6000 : 2600);
+  toastTimer = setTimeout(() => { el.hidden = true; toastAction = null; }, action ? 5000 : 4000);
 }
 $('#toast-btn').addEventListener('click', () => { const a = toastAction; $('#toast').hidden = true; toastAction = null; a && a(); });
 const announce = (msg) => { const a = $('#announcer'); a.textContent = ''; setTimeout(() => { a.textContent = msg; }, 30); };
@@ -86,6 +86,7 @@ paintThemeBtn();
 /* ---------- Tabs ---------- */
 function showTab(tab, focus = false) {
   settings.tab = tab; saveSettings();
+  $('#toast').hidden = true; toastAction = null; clearTimeout(toastTimer);
   for (const t of TABS) {
     const btn = $(`#tab-${t}`), view = $(`#view-${t}`), on = t === tab;
     btn.setAttribute('aria-selected', String(on)); btn.tabIndex = on ? 0 : -1;
@@ -152,6 +153,15 @@ $('#save-btn').addEventListener('click', () => {
   if (i >= 0) recipes[i] = clone(r); else recipes.unshift(clone(r));
   saveRecipes(); saveDraft(true); renderRecipe(); renderSaved();
   toast(i >= 0 ? 'Changes saved' : 'Recipe saved');
+});
+$('#bar-go').addEventListener('click', () => $('#ing-card').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
+$('#example-btn').addEventListener('click', () => {
+  const prev = clone(draft);
+  const r = C.blankRecipe();
+  Object.assign(r, { name: 'Bolo de iogurte (example)', ingredients: '1 iogurte natural\n2 cups flour\n1 1/2 cups sugar\n3 ovos\n½ tsp salt\n1 tbsp baking powder', steps: 'Preheat the oven to 180 °C.\nMix everything and bake for 35 minutes.' });
+  draft = { recipe: r, scale: defaultScale(4) };
+  saveDraft(true); fillEditor(); renderAll();
+  toast('Example loaded', 'Undo', () => { draft = prev; saveDraft(true); fillEditor(); renderAll(); });
 });
 $('#new-btn').addEventListener('click', () => {
   const prev = clone(draft);
@@ -319,6 +329,10 @@ function renderRecipe() {
   const servings = r.servings * f;
   $('#factor-sub').textContent = Number.isFinite(factor) ? `${C.fmtNum(servings, 1)} serving${Math.abs(servings - 1) < 1e-9 ? '' : 's'} (recipe makes ${C.fmtNum(r.servings, 1)})` : '';
   $('#scale-err').hidden = !error; $('#scale-err').textContent = error || '';
+  const bar = $('#scale-bar');
+  bar.hidden = ls.length === 0;
+  $('#bar-f').textContent = C.fmtFactor(f);
+  $('#bar-s').textContent = Number.isFinite(factor) ? `${C.fmtNum(servings, 1)} serving${Math.abs(servings - 1) < 1e-9 ? '' : 's'}` : (error || '');
 
   $('#ing-list').innerHTML = ls.map((p, i) => lineHTML(p, i, f)).join('');
   $('#ing-empty').hidden = ls.length > 0;
@@ -527,7 +541,7 @@ function panelHTML(r) {
     ${steps.length ? `<h3 class="rp-h">Steps</h3><ol class="steps">${steps.map((x, i) => `<li><p>${stepHTML(x.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, ''), i + 1)}</p></li>`).join('')}</ol>` : ''}
     ${r.notes.trim() ? `<h3 class="rp-h">Notes</h3><p class="notes-text">${esc(r.notes)}</p>` : ''}
     ${!ing.length && !steps.length && !r.notes.trim() ? '<p class="hint">This recipe is empty.</p>' : ''}
-    <div class="rp-acts"><button type="button" class="btn small primary" data-go="${esc(r.id)}">${icon('jug')}Go to scale page</button></div>
+    <div class="rp-acts"><button type="button" class="btn small primary" data-go="${esc(r.id)}">${icon('jug')}Scale this recipe</button></div>
   </div>`;
 }
 function renderSaved() {
@@ -736,7 +750,7 @@ $('#info-body').innerHTML = `
   <p>Photos are kept on this device as small square thumbnails and go into JSON backups. A recipe without a photo gets a cover drawn from its name and ingredients. The app never goes online.</p>`;
 renderInfo();
 $('#info-filter').addEventListener('input', (e) => renderInfo(e.target.value));
-$('#info-btn').addEventListener('click', () => { $('#info-dlg').showModal(); $('#info-dlg .dlg-body').scrollTop = 0; });
+for (const id of ['#info-btn', '#info-btn-2']) $(id).addEventListener('click', () => { $('#info-dlg').showModal(); $('#info-dlg .dlg-body').scrollTop = 0; });
 
 /* ---------- Sound, vibration, wake lock, notifications ---------- */
 const Sound = {
@@ -881,12 +895,13 @@ $('#t-list').addEventListener('click', (e) => {
   }
   renderTimers(); syncTimerSideEffects();
 });
+$('#t-len').addEventListener('input', () => { $('#t-err').textContent = ''; $('#t-len').removeAttribute('aria-invalid'); $('#t-len').classList.remove('bad'); });
 $('#add-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const sec = C.parseTimerInput($('#t-len').value);
   const err = $('#t-err');
-  if (!(sec > 0) || sec > 48 * 3600) { err.hidden = false; err.textContent = 'Enter a time like 9, 9:30 or 1h30.'; $('#t-len').focus(); return; }
-  err.hidden = true;
+  if (!(sec > 0) || sec > 48 * 3600) { err.textContent = 'Enter a time like 9, 9:30 or 1h30.'; $('#t-len').setAttribute('aria-invalid', 'true'); $('#t-len').classList.add('bad'); $('#t-len').focus(); return; }
+  err.textContent = ''; $('#t-len').removeAttribute('aria-invalid'); $('#t-len').classList.remove('bad');
   addTimer($('#t-label').value.trim() || `Timer ${timers.length + 1}`, sec);
   $('#t-label').value = ''; $('#t-len').value = '';
 });
